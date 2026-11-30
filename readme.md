@@ -128,7 +128,7 @@ Every error has the same JSON body:
 
 ### API clients
 
-Postman and Insomnia collections with the three endpoints are in [`backend-desafio/.docs/`](./backend-desafio/.docs). Both point to `http://localhost:8000`. In Postman, each successful create stores the new id in the `menuId` collection variable; in Insomnia, set `menuId` in the `Local` environment.
+Postman and Insomnia collections with the three endpoints are in [`backend-desafio/.docs/`](./backend-desafio/.docs). Both point to `http://localhost:8000` and follow a demo flow: create a root item, create a child under it, read the tree, try to delete the root (409 while it has children), delete the child, then delete the root (200). In Postman, the create requests store the new ids in the `rootId` and `childId` collection variables; in Insomnia, paste them into the `Local` environment.
 
 ## Tests
 
