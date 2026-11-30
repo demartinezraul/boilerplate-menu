@@ -21,6 +21,35 @@ services:
       retries: 3
       start_period: 30s
 
+  # Benchmark only (docker compose --profile bench, see readme): a separate
+  # non-watch API process on the menu_bench database, and k6 on the same network.
+  api-bench:
+    profiles: [bench]
+    build: ./backend-desafio
+    command: npx tsx src/server.ts
+    environment:
+      NODE_ENV: production
+      PORT: 8001
+      MONGO_URL: mongodb://mongo:27017/menu_bench
+    volumes:
+      - ./backend-desafio:/app
+      - /app/node_modules
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://localhost:8001/health']
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  k6:
+    profiles: [bench]
+    image: grafana/k6:2.4.0
+    volumes:
+      - ./backend-desafio/bench:/bench
+
   mongo:
     image: mongo:8.0
     volumes:

@@ -147,6 +147,32 @@ The command type-checks with `tsc --noEmit` and then runs Vitest against the Com
 | `tests/contract` | The 12-item example from the challenge PDF, created via `POST` and compared with the expected tree |
 | `tests/concurrency` | Parallel duplicate names; 300 rounds of deleting a parent while creating its child |
 
+## Performance
+
+The load test (ADR-018) runs entirely in Docker, against a separate `menu_bench` database and a separate API process, so the `menu` data and the dev `api` service are not touched. The `bench` Compose profile adds two services: `api-bench` (the same image, `npx tsx src/server.ts` without watch, `NODE_ENV=production`, port 8001) and `k6` (`grafana/k6:2.4.0`).
+
+```bash
+# seed menu_bench with a shape (wide | deep | multi-root | mixed) and a size
+docker compose --profile bench run --rm api-bench npx tsx bench/seed.ts mixed 100000
+
+# one k6 run: fresh api-bench process, docker stats sampled during the run, MongoDB explain at the end
+MODE=get VUS=10 DURATION=30s EXPECTED_ITEMS=100000 backend-desafio/bench/run.sh mixed-100k
+MODE=write VUS=10 DURATION=30s backend-desafio/bench/run.sh write-mixed-100k   # POST a child, then DELETE it
+
+# every shape and size, alternating 1 and 10 VUs
+SHAPES="mixed wide deep multi-root" SIZES="100 10000 100000 1000000" VUS_LIST="1 10" RUNS=1 \
+  backend-desafio/bench/matrix.sh
+
+# where the GET time goes (fetch, tree build, JSON.stringify, ETag), measured in-process
+docker compose --profile bench run --rm api-bench npx tsx bench/split.ts 5
+
+# clean up: drop the bench database and stop the bench API
+docker compose exec mongo mongosh --quiet menu_bench --eval 'db.dropDatabase()'
+docker compose --profile bench stop api-bench && docker compose --profile bench rm -f api-bench
+```
+
+The seed refuses any database whose name does not end in `_bench`. Results go to `backend-desafio/bench/results/<label>/` (ignored by git): `k6.txt`, `k6.json`, `stats.tsv`, `stats-summary.txt` and `explain.json`. The k6 `setup` downloads the tree once, checks that it is an array with the expected item count, and makes 5 warm-up requests. Each measured request must return 200 with the same `Content-Length` as the validated body.
+
 ## Project layout
 
 ```text
@@ -165,6 +191,7 @@ backend-desafio/
     middlewares/error.ts    maps errors to { error: { code, message } }
     errors/app-error.ts     business error with status and code
   tests/
+  bench/                    load test: seed.ts, k6 script menu.js, run.sh, matrix.sh, split.ts
 ```
 
 ## Key decisions
