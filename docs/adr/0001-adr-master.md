@@ -20,7 +20,7 @@
 | Versão | Data | Mudança |
 |---|---|---|
 | 1.1 | — | Proposta inicial. |
-| 1.3 | 2026-11-30 | `GET /health` implementado (ADR-016); 415 `UNSUPPORTED_MEDIA_TYPE` (§18.2); decisões de CORS, rate limiting e revisão de dependências (ADR-015). |
+| 1.3 | 2026-11-30 | `GET /health` implementado (ADR-016); 415 `UNSUPPORTED_MEDIA_TYPE` (§18.2); decisões de CORS, rate limiting e revisão de dependências (ADR-015); avaliação de performance com k6 executada e registrada (§22.4). |
 | 1.2.1 | 2026-11-30 | Limite de profundidade remedido no Node 26 (§14.4, achado 6, §31.1, §34.1). |
 | 1.2 | 2026-11-29 | Discovery da Fase 0 e `/interrogate` concluídos. Decisões aceitas: ADR-005 (ObjectId), ADR-006 (unicidade global), ADR-009 (exclusão restrita com `childrenCount`), contrato `name`, persistência em `relatedId`, atualização de versões (ADR-019), testes (§21.0). Achados registrados na seção 31. Documento de preparação para entrevista definido como artefato local, não versionado (seção 27.1). Decisões complementares (seção 33), roadmap de evolução com gatilhos (seção 34) e remoção do módulo `user` do boilerplate. |
 
@@ -1063,7 +1063,7 @@ Para N registros:
 - Tempo de montagem: O(n).
 - Memória auxiliar: O(n).
 
-Essa complexidade não representa garantia de tempo de resposta.
+Essa complexidade não representa garantia de tempo de resposta. Medido em §22.4: o tempo cresce de forma aproximadamente linear (de 2,6 µs por item (10 mil) a 3,5 µs (1 milhão) numa requisição isolada), e a maior parte vai para a decodificação BSON e para a montagem, não para o MongoDB.
 
 O custo total também depende de:
 
@@ -1614,6 +1614,89 @@ Os testes deverão servir para identificar gargalos e orientar decisões, não a
 
 Sempre que viável, executar os testes no ambiente Docker utilizado pelo projeto, documentando os recursos disponíveis.
 
+## 22.4 Resultados (executado em 2026-11-30)
+
+**Resumo:** o custo do GET completo cresce de forma aproximadamente linear com o número de itens, de 2,6 µs por item (10 mil) a 3,5 µs (1 milhão) numa requisição isolada, e uma instância da API atende em série. Com 10 mil itens (589 KB) o p50 é 26 ms. Com 100 mil (6,0 MB) são 289 ms e 3,4 req/s, e com 1 milhão (60,9 MB) 3,5 s e 0,29 req/s. Concorrência não aumenta a vazão: o limitador é a thread principal do Node, não o MongoDB. 0 erros em todas as execuções.
+
+### Ambiente e método
+
+| Item | Valor |
+|---|---|
+| Hardware | Notebook Intel i9-13900HX, 32 threads lógicas, 15,6 GiB RAM; WSL2 (kernel 6.6.87.2) com Docker Desktop (engine 29.8.2, Compose 5.6.0); containers sem limite de CPU ou memória |
+| API | Serviço `api-bench` (perfil `bench` do compose): mesma imagem `node:26` (v26.13.1), `npx tsx src/server.ts` sem watch, `NODE_ENV=production`; heap limit do V8 4.192 MiB; express 5.3.0, mongoose 9.13.1, driver mongodb 7.9.1 |
+| MongoDB | `mongo:8.0` (8.0.38) standalone, WiredTiger com cache padrão (7,3 GiB), sem flags. Banco `menu_bench`, separado de `menu` e `menu_test`, com índices `_id_` e `name_1`. O maior dataset (87 MiB) cabe no cache: as leituras são de memória |
+| Gerador | `grafana/k6:2.4.0` na rede do compose, executor `constant-vus` sem pausa; 30 s por execução (60 s em 1M); 5 requisições de aquecimento no `setup` |
+| Dados | `bench/seed.ts`: nomes `Menu item N` (11 a 17 caracteres), ObjectIds em ordem de criação, `childrenCount` correto. Formatos: `mixed` (10 raízes, 5 a 20 filhos por item, profundidade 2/4/5/6 para 100/10k/100k/1M), `wide` (10 raízes, todo o resto filho direto), `deep` (uma cadeia, profundidade = tamanho), `multi-root` (todos raiz) |
+| Validação | O `setup` do k6 baixa o corpo, confere que é um array e conta os itens (igual ao tamanho do dataset); cada requisição medida exige 200 e o mesmo `Content-Length`. CPU e memória por `docker stats --no-stream` a cada ~2 s (100% = 1 núcleo); tempo no MongoDB por `explain("executionStats")` da consulta do GET |
+
+`req/s` = requisições ÷ (soma das durações das iterações ÷ VUs). O `rate` nativo do k6 inclui o tempo do `setup` e subestima os casos de 1M. Comandos: README, seção "Performance". Saídas brutas: `backend-desafio/bench/results/` (fora do git).
+
+### GET /api/v1/menu, formato `mixed`, 5 execuções por linha: mediana (mín. a máx.)
+
+| Itens | Corpo | VUs | p50 ms | p95 ms | p99 ms | req/s | Erros | CPU API | Mem. API máx. | CPU Mongo | Explain |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10.000 | 589 KB | 1 | 26 (25–28) | 31 (29–35) | 35 (32–40) | 38 (34–39) | 0 | 113% | 301 MiB | 30% | 6 ms |
+| 10.000 | 589 KB | 10 | 267 (266–272) | 373 (352–390) | 418 (393–438) | 37 (37–38) | 0 | 114% | 474 MiB | 275% | 6 ms |
+| 100.000 | 6,0 MB | 1 | 289 (287–293) | 319 (317–330) | 339 (329–347) | 3,44 (3,38–3,48) | 0 | 120% | 885 MiB | 27% | 68 ms |
+| 100.000 | 6,0 MB | 10 | 2.987 (2.864–3.070) | 4.160 (4.119–4.549) | 4.746 (4.459–5.162) | 3,42 (3,25–3,51) | 0 | 154% | 927 MiB | 127% | 68 ms |
+| 1.000.000 | 60,9 MB | 1 | 3.472 (3.407–3.493) | 3.634* | 3.771* | 0,29 (0,28–0,29) | 0 | 123% | 1.586 MiB | 30% | 688 ms |
+| 1.000.000 | 60,9 MB | 10 | 44.410 (41.329–47.265) | 49.722* | 53.603* | 0,24 (0,21–0,25) | 0 | 253% | 4.792 MiB | 20% | 680 ms |
+
+\* 18 a 20 requisições por execução: p95 e p99 são praticamente o máximo.
+
+Com 100 itens (1 execução): p50 de 0,85 ms e 1.049 req/s com 1 VU, e 3,69 ms e 2.370 req/s com 10 VUs. Nesse tamanho domina o custo fixo por requisição, e a vazão ainda sobe com a concorrência.
+
+### Formatos de árvore (1 execução por célula): p50 com 1 VU / req/s com 10 VUs
+
+| Formato | 100 | 10.000 | 100.000 | 1.000.000 |
+|---|---|---|---|---|
+| `mixed` | 0,85 ms / 2.370 | 28 ms / 36 | 305 ms / 3,48 | 3.526 ms / 0,25 |
+| `wide` | 0,82 ms / 2.522 | 27 ms / 37 | 297 ms / 3,34 | 3.663 ms / 0,22 |
+| `multi-root` | 0,97 ms / 2.352 | 26 ms / 37 | 285 ms / 4,67 | 3.652 ms / 0,24 |
+| `deep` | 0,97 ms / 2.174 | 30 ms / 32 | 361 ms / 2,89 | 8.738 ms / 0,09 |
+
+0 erros nas 32 execuções. O formato só pesa na cadeia `deep` de 1M: corpo de 72,9 MB, e `JSON.stringify` leva 2,8 s com 1M níveis de aninhamento, contra 77 ms no `mixed`.
+
+### Escrita: POST de um filho e DELETE do mesmo item (`mixed` 100k, 5 execuções)
+
+| VUs | POST p50 / p99 ms | DELETE p50 / p99 ms | req/s (POST + DELETE) | Erros | CPU API | CPU Mongo |
+|---:|---|---|---:|---:|---:|---:|
+| 1 | 0,94 / 1,88 | 0,97 / 1,96 | 921 (768–1.017) | 0 | 52% | 35% |
+| 10 | 2,67 / 5,67 | 2,71 / 6,21 | 3.433 (3.030–3.510) | 0 | 105% | 115% |
+
+Depois de ~630 mil requisições de escrita o dataset estava íntegro: 100.000 documentos, nenhum item `bench` restante, a soma de `childrenCount` igual ao número de itens com pai (99.990) e 0 pais com contador divergente. A escrita não depende do tamanho da árvore (consultas por `_id`). Com 10 VUs a API fica em ~1 núcleo, então a thread do Node também deve ser o limite aqui. Isso é inferido pelo CPU do container: não houve `top -H` nessa execução.
+
+### Onde vai o tempo e qual é o limitador
+
+Split em processo (`bench/split.ts`, mesma consulta, montagem, serialização e ETag do Express, sem HTTP). Não é latência:
+
+| Dataset | fetch (consulta + BSON) | montagem | `JSON.stringify` | ETag | total | p50 HTTP 1 VU |
+|---|---:|---:|---:|---:|---:|---:|
+| `mixed` 10k | 17,9 ms | 8,9 ms | 1,0 ms | 0,4 ms | 28,2 ms | 26 a 28 ms |
+| `mixed` 100k | 201 ms | 81 ms | 7,3 ms | 3,3 ms | 293 ms | 289 a 305 ms |
+| `mixed` 1M | 1.924 ms | 1.293 ms | 77 ms | 48 ms | 3.342 ms | 3.472 ms |
+| `deep` 1M | 1.880 ms | 1.364 ms | 2.822 ms | 61 ms | 6.127 ms | 8.738 ms |
+
+- **Limitador: a thread principal do Node.** Num `top -H` dentro do `api-bench` durante uma execução não reportada (`mixed` 100k, 10 VUs), `node-MainThread` ficou entre 70 e 100% e quatro workers de GC do V8 entre 10 e 20% cada. Decodificação BSON no driver, montagem e serialização rodam todas nessa thread. Por isso 10 VUs só formam fila: a vazão fica igual à de 1 VU e a latência sobe ~10×.
+- **O MongoDB não é o limitador.** O explain (`PROJECTION_SIMPLE <- FETCH <- IXSCAN` em `_id_`) leva 6, 68 e 688 ms para 10k, 100k e 1M, cerca de 20% da requisição, e o container tem núcleos livres. Do fetch de 1,9 s em 1M, ~1,2 s é transferência e decodificação BSON no cliente. Perfil de CPU (`node --cpu-prof` no split de 1M): `buildMenuTree` 33% do self time, funções de `bson` e do driver ~20%, GC 14%, espera 19%. A montagem gasta o tempo no `Map` com 1M chaves string e na alocação dos nós: `ObjectId.toString()` custa ~75 ms para 3M chamadas.
+- **O gerador não é o limitador:** o k6 usou no máximo 78% de um núcleo (escrita com 10 VUs), 62% no GET de 100 itens e ~1% nos tamanhos grandes, numa máquina com 32 núcleos.
+- **Memória:** cada GET de 1M leva o processo a ~1,6 GiB. Com 10 simultâneos chega a ~4,8 GiB, acima do heap limit de 4,19 GiB (o container conta também a memória fora do heap; inferido, não separado), e o GC passa a disputar CPU (253%). Concorrência maior não foi testada.
+
+### Conclusões
+
+- **Até ~10 mil itens o GET completo é confortável** (26 ms, 589 KB). **Com 100 mil deixa de ser razoável**: 6 MB por resposta, 289 ms e 3,4 req/s por instância. **Com 1M é inviável**: 3,5 s, 61 MB, 1,6 GiB por requisição em andamento. Entre 10k e 100k não há ponto medido. Pela linearidade observada, 100 ms corresponderiam a ~35 mil itens; isso é interpolação, não medição.
+- **O próximo passo para árvores grandes é ler menos** (filhos sob demanda, ADR-011 e §34.1): a resposta passa a ser proporcional a um ramo, não à coleção. **Para leituras repetidas, o passo é não refazer o trabalho:** o Express já envia um ETag fraco e responde 304, mas o calcula a partir do corpo pronto, depois do fetch, da montagem e da serialização. O 304 economiza transferência, não CPU. Um ETag por versão gravada a cada escrita, ou a árvore pré-montada, evitaria o trabalho (§34.1).
+- **Redis não se justifica por estes dados:** o banco não é o gargalo (gatilho do §34.1 não atendido).
+- **Mais instâncias aumentariam a vazão** porque a API é stateless e o limite é uma thread por processo. Isso não foi medido.
+
+### Ressalvas
+
+- Uma máquina só: k6, API e MongoDB dividem o mesmo notebook. Os 32 núcleos ficaram com folga, e o load average foi verificado antes de cada bateria.
+- WSL2 e Docker Desktop: a rede e o I/O têm uma camada de virtualização que produção não teria.
+- MongoDB standalone com o dataset inteiro no cache: não mede leitura de disco nem réplica.
+- Sem limite de CPU ou memória nos containers. Com um limite de memória menor, 1M com 10 VUs provavelmente falharia; isso não foi testado.
+- Os números servem para comparar tamanhos e encontrar o gargalo, não como capacidade de produção.
+
 ---
 
 # 23. Tecnologias e componentes fora do escopo inicial
@@ -2099,7 +2182,7 @@ Não testado na Fase 0 (fica para a Fase 1): hot reload em bind mount no WSL, he
 - `relatedId` numérico é rejeitado (ADR-005), apesar do "Number" do PDF.
 - Profundidade da resposta do GET limitada por memória e tamanho da resposta, não pela serialização (medido no Node 26 até 1.000.000 de níveis; §14.4). Trocar a versão do Node exige medir de novo.
 - Queda do processo entre o incremento do contador e a criação do filho, ou entre a exclusão do filho e o decremento no pai, deixa `childrenCount` maior que o real: o pai não pode ser excluído, mas nenhum filho fica órfão (ADR-008/009).
-- O GET completo carrega toda a coleção em memória; o caminho de escala é a ADR-011 e a seção 33.
+- O GET completo carrega toda a coleção em memória; o caminho de escala é a ADR-011 e a seção 34. Medido (§22.4): 100 mil itens = 6 MB e 289 ms por resposta; 1 milhão = 61 MB, 3,5 s e ~1,6 GiB no processo por requisição em andamento.
 
 ---
 
@@ -2164,10 +2247,10 @@ Cada item abaixo foi **considerado e conscientemente adiado** (princípios KISS 
 
 | Evolução | O que é | Gatilho | Custo / risco |
 |---|---|---|---|
-| **Cache HTTP (`ETag` + `Cache-Control`)** | O GET devolve um hash da árvore; o cliente ou a CDN reenviam o hash e recebem 304 se nada mudou | Leituras repetidas do mesmo menu, que muda pouco | Baixo: stateless, sem serviço novo. Exige definir como gerar o ETag (hash do corpo ou versão incrementada a cada escrita) |
-| **Endpoint de filhos sob demanda** (`GET /api/v1/menu/{id}/children`, raízes) | Carrega a árvore por partes, como os menus de grandes marketplaces | Árvore grande demais para uma resposta só, ou clientes que só precisam de um ramo | Baixo: índice `{ relatedId: 1, _id: 1 }` (ADR-007). Mais chamadas por navegação |
+| **Cache HTTP (`ETag` + `Cache-Control`)** | O GET devolve um hash da árvore; o cliente ou a CDN reenviam o hash e recebem 304 se nada mudou | Leituras repetidas do mesmo menu, que muda pouco | Baixo: stateless, sem serviço novo. O Express já envia um ETag fraco calculado do corpo e responde 304, mas só depois de ler, montar e serializar a árvore (§22.4). Para poupar CPU, o ETag precisa vir de uma versão incrementada a cada escrita |
+| **Endpoint de filhos sob demanda** (`GET /api/v1/menu/{id}/children`, raízes) | Carrega a árvore por partes, como os menus de grandes marketplaces | Árvore grande demais para uma resposta só (medido em §22.4: com 100 mil itens, 6 MB e 289 ms por GET), ou clientes que só precisam de um ramo | Baixo: índice `{ relatedId: 1, _id: 1 }` (ADR-007). Mais chamadas por navegação |
 | **Paginação por cursor nos filhos** | `?after=<id>&limit=N`, usando o mesmo índice | Um item com milhares de filhos diretos | Baixo. Cursor por `_id` é estável |
-| **Redis (cache-aside)** | Guarda a árvore serializada; invalida a cada escrita | Testes de carga (§22) mostrarem que o MongoDB é o gargalo **depois** do cache HTTP, com várias instâncias da API | Médio: serviço novo, invalidação, stampede, fallback se o Redis cair (§16.3). Por isso vem depois do cache HTTP |
+| **Redis (cache-aside)** | Guarda a árvore serializada; invalida a cada escrita | Testes de carga (§22) mostrarem que o MongoDB é o gargalo **depois** do cache HTTP, com várias instâncias da API. Na medição de §22.4 o gargalo foi o Node, não o MongoDB | Médio: serviço novo, invalidação, stampede, fallback se o Redis cair (§16.3). Por isso vem depois do cache HTTP |
 | **Árvore pré-montada (snapshot)** | A cada escrita, gerar e guardar a árvore pronta; o GET só lê | Leitura muito maior que escrita e árvore cara de montar | Médio: consistência eventual e regeneração a cada escrita |
 | **Réplicas de leitura do MongoDB** | GET lê de secundários | Volume de leitura que um nó não sustenta | Médio: replica set, leitura possivelmente desatualizada |
 | **Serialização em streaming** | Envia a árvore em partes, sem montar a resposta inteira em memória | Respostas grandes demais para a memória da API (no Node 26 a profundidade já não é o limite; §14.4) | Médio: código próprio de serialização |
@@ -2197,5 +2280,5 @@ Cada item abaixo foi **considerado e conscientemente adiado** (princípios KISS 
 | **Imagem de produção** | Dockerfile multi-stage com `tsc` e só dependências de runtime | Deploy real | Baixo. Hoje a imagem é de desenvolvimento (§6.4) |
 | **CI** | Pipeline rodando typecheck, testes e `npm audit` a cada push | Mais de uma pessoa no código | Baixo |
 | **Documentação OpenAPI** | Contrato da API em arquivo versionado | Consumidores externos | Baixo |
-| **Testes de carga contínuos** | k6 (§22) no pipeline | Antes de decidir sobre Redis ou réplicas | Médio: ambiente estável para medir |
+| **Testes de carga contínuos** | k6 (§22; harness em `backend-desafio/bench/`) no pipeline | Antes de decidir sobre Redis ou réplicas | Médio: ambiente estável para medir |
 | **Escala horizontal da API** | Várias instâncias atrás de um balanceador | Uma instância não sustentar a carga | Baixo: a API já é stateless; não há cache em memória que fique inconsistente |

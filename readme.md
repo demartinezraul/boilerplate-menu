@@ -171,6 +171,16 @@ docker compose exec mongo mongosh --quiet menu_bench --eval 'db.dropDatabase()'
 docker compose --profile bench stop api-bench && docker compose --profile bench rm -f api-bench
 ```
 
+Results from 2026-11-30 (WSL2 laptop, i9-13900HX; full tables, environment and caveats in [ADR §22.4](./docs/adr/0001-adr-master.md#224-resultados-executado-em-2026-11-30)). `GET /api/v1/menu`, mixed tree, 1 VU, median of 5 runs, 0 errors:
+
+| Items | Body | p50 | req/s |
+|---:|---:|---:|---:|
+| 10,000 | 589 KB | 26 ms | 38 |
+| 100,000 | 6.0 MB | 289 ms | 3.4 |
+| 1,000,000 | 60.9 MB | 3.5 s | 0.29 |
+
+With 10 VUs the throughput stays the same and latency grows about tenfold. The limit is the Node main thread (BSON decoding, tree building, serialization), not MongoDB.
+
 The seed refuses any database whose name does not end in `_bench`. Results go to `backend-desafio/bench/results/<label>/` (ignored by git): `k6.txt`, `k6.json`, `stats.tsv`, `stats-summary.txt` and `explain.json`. The k6 `setup` downloads the tree once, checks that it is an array with the expected item count, and makes 5 warm-up requests. Each measured request must return 200 with the same `Content-Length` as the validated body.
 
 ## Project layout
@@ -211,5 +221,4 @@ The full reasoning, alternatives and evidence are in [ADR 0001](./docs/adr/0001-
 
 - A numeric `relatedId` (for example `1`) is rejected, although the PDF declares it as a Number (ADR-005).
 - If the process dies between the parent counter update and the child insert or delete, the parent's `childrenCount` stays higher than its real number of children. The parent then cannot be deleted, but no child is orphaned (ADR §31.1).
-- `GET /api/v1/menu` loads the whole collection into memory. Lazy loading by parent is the documented next step (ADR-011).
-- No performance benchmarks have been run, so this README makes no latency or throughput claims.
+- `GET /api/v1/menu` loads the whole collection into memory. At 100,000 items it already returns 6 MB in 289 ms, at 3.4 req/s per instance; at 1,000,000 it takes 3.5 s and about 1.6 GiB per in-flight request (see Performance). Lazy loading by parent (ADR-011) and a version-based ETag (ADR §34.1) are the documented next steps.
