@@ -1,0 +1,29 @@
+services:
+  api:
+    build: ./backend-desafio
+    command: npm run dev
+    environment:
+      NODE_ENV: development
+      PORT: 8000
+      MONGO_URL: mongodb://mongo:27017/menu
+    ports:
+      - '8000:8000'
+    volumes:
+      - ./backend-desafio:/app
+      - /app/node_modules
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mongo-data:
