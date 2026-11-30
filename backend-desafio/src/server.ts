@@ -1,6 +1,7 @@
 import dotenv from 'dotenv'
 import mongoose from 'mongoose'
 import app from './app'
+import Menu from './models/menu'
 
 dotenv.config({ quiet: true })
 
@@ -10,6 +11,7 @@ async function start() {
   if (!MONGO_URL) throw new Error('MONGO_URL environment variable is required')
 
   await mongoose.connect(MONGO_URL)
+  await Menu.init()
   console.log('MongoDB connection established')
 
   app.listen(Number(PORT), error => {
