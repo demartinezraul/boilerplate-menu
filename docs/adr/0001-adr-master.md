@@ -6,7 +6,7 @@
 | Projeto | Desafio Técnico Paketa |
 | Documento | Architecture Decision Record — ADR Master |
 | Versão | 1.3 |
-| Status | Aceita (Fase 0 concluída; decisões pendentes resolvidas em 2026-11-29) |
+| Status | Aceita e implementada (Fases 0 a 4, 6 e 7 concluídas; Fase 5 parcial por decisão, ver seção 34) |
 | Linguagem | Node.js 26 LTS + TypeScript 7 |
 | Framework HTTP | Express 5 |
 | Banco de dados | MongoDB 8.0 (Mongoose 9) |
@@ -20,6 +20,7 @@
 | Versão | Data | Mudança |
 |---|---|---|
 | 1.1 | — | Proposta inicial. |
+| 1.3.1 | 2026-11-30 | Status das fases da seção 25 e instrução final (seção 30) atualizados após a implementação. |
 | 1.3 | 2026-11-30 | `GET /health` implementado (ADR-016); 415 `UNSUPPORTED_MEDIA_TYPE` (§18.2); decisões de CORS, rate limiting e revisão de dependências (ADR-015); avaliação de performance com k6 executada e registrada (§22.4). |
 | 1.2.1 | 2026-11-30 | Limite de profundidade remedido no Node 26 (§14.4, achado 6, §31.1, §34.1). |
 | 1.2 | 2026-11-29 | Discovery da Fase 0 e `/interrogate` concluídos. Decisões aceitas: ADR-005 (ObjectId), ADR-006 (unicidade global), ADR-009 (exclusão restrita com `childrenCount`), contrato `name`, persistência em `relatedId`, atualização de versões (ADR-019), testes (§21.0). Achados registrados na seção 31. Documento de preparação para entrevista definido como artefato local, não versionado (seção 27.1). Decisões complementares (seção 33), roadmap de evolução com gatilhos (seção 34) e remoção do módulo `user` do boilerplate. |
@@ -1805,6 +1806,8 @@ Não modificar código funcional nesta fase.
 
 ## Fase 1 — Fundação e infraestrutura
 
+**Status: concluída em 2026-11-30** (commits `50d0002`, `bf3a23b`). Imagem `node:26`, compose com healthcheck, hot reload com `tsx watch` validado no bind mount do WSL sem polling.
+
 Objetivo: preparar o ambiente.
 
 Atividades:
@@ -1824,6 +1827,8 @@ Critério de aceite: `docker compose up --build -d` sobe API e MongoDB saudávei
 
 ## Fase 2 — Modelagem
 
+**Status: concluída em 2026-11-30** (commit `3a43e4b`). Model com índice único `{ name: 1 }` e `childrenCount`.
+
 Objetivo: implementar a persistência.
 
 Atividades:
@@ -1837,6 +1842,8 @@ Atividades:
 
 ## Fase 3 — Endpoints obrigatórios
 
+**Status: concluída em 2026-11-30** (commit `3a43e4b`). Contrato validado pelo teste de contrato com o exemplo do PDF.
+
 Implementar:
 
 - POST `/api/v1/menu`
@@ -1846,6 +1853,8 @@ Implementar:
 Validar os contratos com os exemplos do desafio.
 
 ## Fase 4 — Algoritmo e leitura
+
+**Status: concluída em 2026-11-30** (commit `3a43e4b`). Uma consulta por GET, comprovada pelo profiler do MongoDB; profundidade remedida no Node 26 (§14.4).
 
 Objetivo: garantir que a consulta da árvore seja eficiente e correta.
 
@@ -1859,6 +1868,8 @@ Atividades:
 
 ## Fase 5 — Melhorias complementares
 
+**Status: parcial, por decisão** (commit `18c345d`). `GET /health` implementado (ADR-016). Endpoints progressivos, paginação, ETag por versão e Redis foram avaliados e adiados, com gatilhos na seção 34.
+
 Somente após os requisitos obrigatórios estarem concluídos:
 
 - Avaliar endpoints progressivos.
@@ -1871,6 +1882,8 @@ Nenhuma melhoria poderá comprometer o contrato original.
 
 ## Fase 6 — Qualidade
 
+**Status: concluída em 2026-11-30** (commits `d94e5da`, `18c345d`, `e0168ce`, `f7f0523`). 48 testes em 5 arquivos verdes no compose; testes de mutação; benchmark com k6 registrado na §22.4.
+
 Atividades:
 
 - Executar testes unitários.
@@ -1881,6 +1894,8 @@ Atividades:
 - Corrigir problemas encontrados.
 
 ## Fase 7 — Documentação e entrega
+
+**Status: concluída em 2026-11-30** (commits `d25ed11`, `a726866`, `f7f0523`, `eb8a890`, `7597bc3`). README, coleções Postman e Insomnia e ADR atualizados. O guia de apresentação é local e não versionado (seção 27.1).
 
 Entregáveis:
 
@@ -2125,7 +2140,7 @@ O objetivo final é entregar uma solução que funcione, seja tecnicamente consi
 
 Utilize este ADR Master v1.2 como referência central para toda a implementação do desafio técnico Paketa.
 
-A Fase 0 — Discovery foi concluída (seções 4.4 e 31). A próxima etapa é a Fase 1, que só começa com autorização explícita do usuário.
+A implementação foi concluída na branch `feat/menu-api` (status por fase na seção 25). Mudanças futuras seguem o roadmap da seção 34 e exigem nova decisão registrada nesta ADR.
 
 Não inicie a implementação funcional antes de inspecionar o boilerplate e verificar as inconsistências entre o PDF e os arquivos de referência.
 
