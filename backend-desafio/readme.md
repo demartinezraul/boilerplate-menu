@@ -1,5 +1,7 @@
 # Desafio Backend
 
+> A implementação da API de menus, com instruções de execução via Docker Compose, está documentada no [readme da raiz](../readme.md).
+
 ## Objetivo
 O objetivo deste desafio é avaliar os seus conhecimentos em arquitetura de código, raciocínio lógico, *clean code* e modelagem de dados.
 

@@ -1,5 +1,165 @@
-# Base39 - Desafio técnico
+# Menu API — Paketa technical challenge
 
-Repostório destinado às entrevistas técnicas para os cargos de desenvolvedores e especialistas da [Base39][base39].
+REST API that stores a corporate website menu with unlimited nesting. Each menu item is an independent MongoDB document, and `GET /api/v1/menu` returns the whole menu as a JSON tree.
 
-[base39]: https://base39.com.br/
+Built on the challenge boilerplate in [`backend-desafio/`](./backend-desafio) (original instructions in [`backend-desafio/readme.md`](./backend-desafio/readme.md)) with Node.js 26, TypeScript 7, Express 5, Mongoose 9 and MongoDB 8.0. Architectural decisions are recorded in [ADR 0001](./docs/adr/0001-adr-master.md).
+
+## Running
+
+The only requirement is Docker with Docker Compose. Node.js and MongoDB run in containers.
+
+```bash
+docker compose up --build -d   # build and start the api and mongo services
+docker compose logs -f         # follow the logs
+docker compose down            # stop the containers and keep the data
+docker compose down -v         # stop the containers and DELETE the MongoDB volume
+```
+
+The API listens on `http://localhost:8000`. It starts only after the MongoDB health check passes. MongoDB is not published on the host; open a shell with `docker compose exec mongo mongosh menu`.
+
+`backend-desafio/` is bind-mounted into the container and `tsx watch` restarts the server when a source file changes.
+
+## Environment variables
+
+`docker-compose.yml` sets them for the `api` service. [`backend-desafio/.env.example`](./backend-desafio/.env.example) lists them for runs outside Compose.
+
+| Variable | Compose value | Description |
+|---|---|---|
+| `MONGO_URL` | `mongodb://mongo:27017/menu` | MongoDB connection string. Required: the server exits at startup without it. |
+| `PORT` | `8000` | HTTP port. Defaults to `8000`. |
+| `HOST` | not set | Base URL shown in the startup log. Defaults to `http://localhost`. |
+| `NODE_ENV` | `development` | Runtime environment. Error responses are the same in every environment. |
+
+## Endpoints
+
+### `POST /api/v1/menu`
+
+Creates a menu item. `relatedId` is the parent id; omit it or send `null` to create a root item.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/menu \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "Televisores", "relatedId": "6b0cde136e013d517184c4e9"}'
+```
+
+`201 Created`
+
+```json
+{ "id": "6b0cde136e013d517184c4ea" }
+```
+
+- `name`: string, required, unique across the whole menu, 1 to 100 characters after trimming surrounding spaces. Comparison is case-sensitive.
+- `relatedId`: optional 24-character hexadecimal id of an existing item.
+- Other fields are ignored.
+
+### `GET /api/v1/menu`
+
+Returns the whole menu. Roots and siblings come in creation order, and leaf items have no `submenus` key.
+
+```bash
+curl http://localhost:8000/api/v1/menu
+```
+
+`200 OK`
+
+```json
+[
+  {
+    "id": "6b0cde136e013d517184c4e9",
+    "name": "Eletrodomésticos",
+    "submenus": [{ "id": "6b0cde136e013d517184c4ea", "name": "Televisores" }]
+  }
+]
+```
+
+### `DELETE /api/v1/menu/{id}`
+
+Deletes an item that has no children.
+
+```bash
+curl -X DELETE http://localhost:8000/api/v1/menu/6b0cde136e013d517184c4ea
+```
+
+`200 OK`
+
+```json
+{ "id": "6b0cde136e013d517184c4ea" }
+```
+
+### Errors
+
+Every error has the same JSON body:
+
+```json
+{ "error": { "code": "MENU_HAS_CHILDREN", "message": "Cannot delete a menu item that has children." } }
+```
+
+| Status | `code` | When |
+|---:|---|---|
+| 400 | `INVALID_REQUEST` | Invalid body or id, including a non-string `name`, a numeric `relatedId` and malformed JSON |
+| 404 | `PARENT_NOT_FOUND` | `relatedId` points to an item that does not exist |
+| 404 | `MENU_NOT_FOUND` | `DELETE` of an item that does not exist |
+| 404 | `NOT_FOUND` | Unknown route |
+| 409 | `MENU_NAME_ALREADY_EXISTS` | Another item already has this `name` |
+| 409 | `MENU_HAS_CHILDREN` | `DELETE` of an item that still has children |
+| 413 | `PAYLOAD_TOO_LARGE` | Request body larger than 10 kb |
+| 500 | `INTERNAL_ERROR` | Unexpected error. The details go to the log only |
+
+### API clients
+
+Postman and Insomnia collections with the three endpoints are in [`backend-desafio/.docs/`](./backend-desafio/.docs). Both point to `http://localhost:8000`. In Postman, each successful create stores the new id in the `menuId` collection variable; in Insomnia, set `menuId` in the `Local` environment.
+
+## Tests
+
+With the stack running:
+
+```bash
+docker compose exec api npm test
+```
+
+The command type-checks with `tsc --noEmit` and then runs Vitest against the Compose MongoDB, in the `menu_test` database. Test files run one at a time and clean the collection with `deleteMany` between tests, so the unique index stays in place.
+
+| Suite | Covers |
+|---|---|
+| `tests/unit` | Tree building: ordering, leaves, orphans, a 1,000-level chain |
+| `tests/integration` | Every endpoint through HTTP, including validation and error cases |
+| `tests/contract` | The 12-item example from the challenge PDF, created via `POST` and compared with the expected tree |
+| `tests/concurrency` | Parallel duplicate names; 300 rounds of deleting a parent while creating its child |
+
+## Project layout
+
+```text
+docker-compose.yml          api + mongo services
+backend-desafio/
+  Dockerfile                development image (node:26, npm ci)
+  src/
+    app.ts                  Express app: JSON body limit, routes, 404 and error middleware
+    server.ts               connects to MongoDB, waits for the indexes, starts listening
+    routes/menu.ts          route -> validation -> controller
+    validation/menu.ts      Yup schema (strict) and id format check
+    controllers/menu.ts     HTTP in and out
+    services/menu.ts        create, delete and tree-building rules
+    models/menu.ts          Mongoose schema and unique index on name
+    middlewares/error.ts    maps errors to { error: { code, message } }
+    errors/app-error.ts     business error with status and code
+  tests/
+```
+
+## Key decisions
+
+The full reasoning, alternatives and evidence are in [ADR 0001](./docs/adr/0001-adr-master.md).
+
+- **Adjacency list** (ADR-004). Each document stores `name`, `relatedId` (parent id or `null`) and an internal `childrenCount`.
+- **ObjectId in the database, string in the API** (ADR-005). Ids are validated with `^[0-9a-fA-F]{24}$`. The PDF calls `relatedId` a Number, but its own examples use strings; a numeric `relatedId` is rejected with 400.
+- **Globally unique names** (ADR-006), enforced by a unique index on `name`. The server waits for the index before it listens.
+- **Restricted delete without transactions** (ADR-008, ADR-009). Creating a child increments the parent's `childrenCount` only if the parent exists, and a delete only matches items with `childrenCount: 0`. Both are single-document atomic operations on the parent, so a delete racing with a child creation cannot leave an orphan. The concurrency suite checks this.
+- **One query per tree read** (ADR-010). `GET` loads every item in one sorted query and links children to parents through a `Map`, with no query per level.
+- **Layered structure kept from the boilerplate** (ADR-013). The boilerplate's `user` example module was removed.
+- **Dependencies updated** (ADR-019), with `package-lock.json` committed so `npm ci` is reproducible.
+
+## Known limitations
+
+- A numeric `relatedId` (for example `1`) is rejected, although the PDF declares it as a Number (ADR-005).
+- If the process dies between the parent counter update and the child insert or delete, the parent's `childrenCount` stays higher than its real number of children. The parent then cannot be deleted, but no child is orphaned (ADR §31.1).
+- `GET /api/v1/menu` loads the whole collection into memory. Lazy loading by parent is the documented next step (ADR-011).
+- No performance benchmarks have been run, so this README makes no latency or throughput claims.

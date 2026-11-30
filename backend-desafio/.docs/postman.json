@@ -6,16 +6,32 @@
 	},
 	"item": [
 		{
-			"name": "User",
+			"name": "Menu",
 			"item": [
 				{
-					"name": "Create",
+					"name": "Create root item",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) pm.collectionVariables.set('menuId', pm.response.json().id)"
+								]
+							}
+						}
+					],
 					"request": {
 						"method": "POST",
-						"header": [],
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n\t\"name\": \"user 1\",\n\t\"email\": \"user@paketa.com.br\",\n\t\"password\": \"paketa123!\",\n\t\"dob\": \"2020-10-02\"\n}",
+							"raw": "{\n\t\"name\": \"Eletrodomésticos\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -23,60 +39,43 @@
 							}
 						},
 						"url": {
-							"raw": "{{url}}/user",
+							"raw": "{{url}}/api/v1/menu",
 							"host": [
 								"{{url}}"
 							],
 							"path": [
-								"user"
+								"api",
+								"v1",
+								"menu"
 							]
 						}
 					},
 					"response": []
 				},
 				{
-					"name": "Get one",
-					"request": {
-						"method": "GET",
-						"header": [],
-						"url": {
-							"raw": "{{url}}/user/6213814b8fa7b098be2fa480",
-							"host": [
-								"{{url}}"
-							],
-							"path": [
-								"user",
-								"6213814b8fa7b098be2fa480"
-							]
+					"name": "Create child item",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (pm.response.code === 201) pm.collectionVariables.set('menuId', pm.response.json().id)"
+								]
+							}
 						}
-					},
-					"response": []
-				},
-				{
-					"name": "Get all",
+					],
 					"request": {
-						"method": "GET",
-						"header": [],
-						"url": {
-							"raw": "{{url}}/user",
-							"host": [
-								"{{url}}"
-							],
-							"path": [
-								"user"
-							]
-						}
-					},
-					"response": []
-				},
-				{
-					"name": "Update",
-					"request": {
-						"method": "PUT",
-						"header": [],
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n\t\"name\": \"user 2\",\n\t\"email\": \"user@paketa.com.br\",\n\t\"password\": \"paketa123!\",\n\t\"dob\": \"2020-10-02\"\n}",
+							"raw": "{\n\t\"name\": \"Televisores\",\n\t\"relatedId\": \"{{menuId}}\"\n}",
 							"options": {
 								"raw": {
 									"language": "json"
@@ -84,31 +83,53 @@
 							}
 						},
 						"url": {
-							"raw": "{{url}}/user/6213814b8fa7b098be2fa480",
+							"raw": "{{url}}/api/v1/menu",
 							"host": [
 								"{{url}}"
 							],
 							"path": [
-								"user",
-								"6213814b8fa7b098be2fa480"
+								"api",
+								"v1",
+								"menu"
 							]
 						}
 					},
 					"response": []
 				},
 				{
-					"name": "Delete",
+					"name": "Get menu tree",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{url}}/api/v1/menu",
+							"host": [
+								"{{url}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"menu"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Delete item",
 					"request": {
 						"method": "DELETE",
 						"header": [],
 						"url": {
-							"raw": "{{url}}/user/6213814b8fa7b098be2fa480",
+							"raw": "{{url}}/api/v1/menu/{{menuId}}",
 							"host": [
 								"{{url}}"
 							],
 							"path": [
-								"user",
-								"6213814b8fa7b098be2fa480"
+								"api",
+								"v1",
+								"menu",
+								"{{menuId}}"
 							]
 						}
 					},
@@ -141,6 +162,11 @@
 		{
 			"key": "url",
 			"value": "http://localhost:8000",
+			"type": "default"
+		},
+		{
+			"key": "menuId",
+			"value": "",
 			"type": "default"
 		}
 	]
