@@ -15,7 +15,7 @@ docker compose down            # stop the containers and keep the data
 docker compose down -v         # stop the containers and DELETE the MongoDB volume
 ```
 
-The API listens on `http://localhost:8000`. It starts only after the MongoDB health check passes. MongoDB is not published on the host; open a shell with `docker compose exec mongo mongosh menu`.
+The API listens on `http://localhost:8000`. It starts only after the MongoDB health check passes, and Compose marks it `healthy` once `GET /health` returns 200 (`docker compose ps`). MongoDB is not published on the host; open a shell with `docker compose exec mongo mongosh menu`.
 
 `backend-desafio/` is bind-mounted into the container and `tsx watch` restarts the server when a source file changes.
 
@@ -86,6 +86,26 @@ curl -X DELETE http://localhost:8000/api/v1/menu/6b0cde136e013d517184c4ea
 { "id": "6b0cde136e013d517184c4ea" }
 ```
 
+### `GET /health`
+
+Reports whether the API can reach MongoDB. It sits outside `/api/v1` because it is for Docker and operators, not part of the menu contract.
+
+```bash
+curl http://localhost:8000/health
+```
+
+`200 OK` when the Mongoose connection is open and MongoDB answers a `ping`:
+
+```json
+{ "status": "ok", "mongo": "up" }
+```
+
+`503 Service Unavailable` otherwise:
+
+```json
+{ "status": "error", "mongo": "down" }
+```
+
 ### Errors
 
 Every error has the same JSON body:
@@ -103,6 +123,7 @@ Every error has the same JSON body:
 | 409 | `MENU_NAME_ALREADY_EXISTS` | Another item already has this `name` |
 | 409 | `MENU_HAS_CHILDREN` | `DELETE` of an item that still has children |
 | 413 | `PAYLOAD_TOO_LARGE` | Request body larger than 10 kb |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | JSON body with a non-UTF charset (for example `charset=latin1`) or an unsupported `Content-Encoding` |
 | 500 | `INTERNAL_ERROR` | Unexpected error. The details go to the log only |
 
 ### API clients
@@ -122,22 +143,23 @@ The command type-checks with `tsc --noEmit` and then runs Vitest against the Com
 | Suite | Covers |
 |---|---|
 | `tests/unit` | Tree building: ordering, leaves, orphans, a 1,000-level chain |
-| `tests/integration` | Every endpoint through HTTP, including validation and error cases |
+| `tests/integration` | Every endpoint through HTTP, including validation and error cases, and `GET /health` with MongoDB connected and disconnected |
 | `tests/contract` | The 12-item example from the challenge PDF, created via `POST` and compared with the expected tree |
 | `tests/concurrency` | Parallel duplicate names; 300 rounds of deleting a parent while creating its child |
 
 ## Project layout
 
 ```text
-docker-compose.yml          api + mongo services
+docker-compose.yml          api + mongo services, both with health checks
 backend-desafio/
   Dockerfile                development image (node:26, npm ci)
   src/
-    app.ts                  Express app: JSON body limit, routes, 404 and error middleware
+    app.ts                  Express app: health route, JSON body limit, routes, 404 and error middleware
     server.ts               connects to MongoDB, waits for the indexes, starts listening
     routes/menu.ts          route -> validation -> controller
     validation/menu.ts      Yup schema (strict) and id format check
     controllers/menu.ts     HTTP in and out
+    controllers/health.ts   GET /health: connection state and MongoDB ping
     services/menu.ts        create, delete and tree-building rules
     models/menu.ts          Mongoose schema and unique index on name
     middlewares/error.ts    maps errors to { error: { code, message } }
@@ -155,6 +177,7 @@ The full reasoning, alternatives and evidence are in [ADR 0001](./docs/adr/0001-
 - **Restricted delete without transactions** (ADR-008, ADR-009). Creating a child increments the parent's `childrenCount` only if the parent exists, and a delete only matches items with `childrenCount: 0`. Both are single-document atomic operations on the parent, so a delete racing with a child creation cannot leave an orphan. The concurrency suite checks this.
 - **One query per tree read** (ADR-010). `GET` loads every item in one sorted query and links children to parents through a `Map`, with no query per level.
 - **Layered structure kept from the boilerplate** (ADR-013). The boilerplate's `user` example module was removed.
+- **Health check and security scope** (ADR-015, ADR-016). `GET /health` checks the MongoDB connection with a `ping`. CORS and rate limiting are not configured: there is no browser client on another origin and the API is not exposed publicly. `npm audit` reports 0 vulnerabilities.
 - **Dependencies updated** (ADR-019), with `package-lock.json` committed so `npm ci` is reproducible.
 
 ## Known limitations

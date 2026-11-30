@@ -1,11 +1,11 @@
-# ADR MASTER v1.2 — Desafio Técnico Paketa
+# ADR MASTER v1.3 — Desafio Técnico Paketa
 ## API de Gerenciamento de Menus
 
 | Campo | Definição |
 |---|---|
 | Projeto | Desafio Técnico Paketa |
 | Documento | Architecture Decision Record — ADR Master |
-| Versão | 1.2 |
+| Versão | 1.3 |
 | Status | Aceita (Fase 0 concluída; decisões pendentes resolvidas em 2026-11-29) |
 | Linguagem | Node.js 26 LTS + TypeScript 7 |
 | Framework HTTP | Express 5 |
@@ -20,6 +20,7 @@
 | Versão | Data | Mudança |
 |---|---|---|
 | 1.1 | — | Proposta inicial. |
+| 1.3 | 2026-11-30 | `GET /health` implementado (ADR-016); 415 `UNSUPPORTED_MEDIA_TYPE` (§18.2); decisões de CORS, rate limiting e revisão de dependências (ADR-015). |
 | 1.2.1 | 2026-11-30 | Limite de profundidade remedido no Node 26 (§14.4, achado 6, §31.1, §34.1). |
 | 1.2 | 2026-11-29 | Discovery da Fase 0 e `/interrogate` concluídos. Decisões aceitas: ADR-005 (ObjectId), ADR-006 (unicidade global), ADR-009 (exclusão restrita com `childrenCount`), contrato `name`, persistência em `relatedId`, atualização de versões (ADR-019), testes (§21.0). Achados registrados na seção 31. Documento de preparação para entrevista definido como artefato local, não versionado (seção 27.1). Decisões complementares (seção 33), roadmap de evolução com gatilhos (seção 34) e remoção do módulo `user` do boilerplate. |
 
@@ -481,6 +482,8 @@ volumes:
 ```
 
 A porta do Mongo não precisa ser publicada no host. Se for útil para inspeção local, publicar em porta explícita e documentar.
+
+Na v1.3, o serviço `api` ganhou healthcheck em `GET /health` (ADR-016); o `docker-compose.yml` versionado é a referência final.
 
 ## 6.4 Dockerfile
 
@@ -1331,6 +1334,9 @@ Exemplo:
 | Dados inválidos | 400 |
 | Item não encontrado | 404 |
 | Conflito de negócio | 409 |
+| Corpo acima do limite | 413 |
+| Charset ou encoding do corpo não suportado | 415 |
+| Banco indisponível (`GET /health`) | 503 |
 | Erro inesperado | 500 |
 
 Os erros internos não deverão expor stack traces, credenciais ou detalhes sensíveis ao consumidor da API.
@@ -1350,6 +1356,7 @@ Um único middleware em `middlewares/error.ts` traduz os erros:
 | Validação Yup, id com formato inválido | 400 | `INVALID_REQUEST` |
 | JSON malformado (`entity.parse.failed`) | 400 | `INVALID_REQUEST` |
 | Corpo acima do limite (`entity.too.large`) | 413 | `PAYLOAD_TOO_LARGE` |
+| Charset não UTF (`charset.unsupported`) ou `Content-Encoding` não suportado (`encoding.unsupported`) | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | `relatedId` aponta para item inexistente | 404 | `PARENT_NOT_FOUND` |
 | `DELETE` de item inexistente | 404 | `MENU_NOT_FOUND` |
 | Nome duplicado (erro 11000) | 409 | `MENU_NAME_ALREADY_EXISTS` |
@@ -1388,6 +1395,15 @@ Autenticação e autorização não deverão ser inventadas como requisitos do d
 
 Caso sejam consideradas necessárias para um ambiente real, deverão ser documentadas como evolução futura.
 
+**Decisões (aceitas em 2026-11-30):**
+
+| Ponto | Decisão | Gatilho para mudar |
+|---|---|---|
+| CORS | Não configurado. Não há frontend de navegador no escopo; clientes de servidor, curl, Postman e Insomnia não passam por CORS. Sem o middleware, o navegador bloqueia leituras de outra origem, que é o padrão seguro | Um cliente de navegador em outra origem: adicionar o pacote `cors` com allowlist explícita de origens, nunca `*` nas escritas |
+| Rate limiting | Não implementado. A API não é exposta publicamente neste escopo | Exposição pública: limitar no gateway ou proxy reverso; middleware (ex.: `express-rate-limit`) só se não houver gateway. Com várias instâncias, o contador precisa de armazenamento compartilhado |
+| Revisão de dependências | `npm audit` no container `api` (npm 11.20, 2026-11-30): **0 vulnerabilidades** em 235 dependências (90 de produção) | Rodar a cada mudança de dependência; no CI quando houver (§34.3) |
+| Limites de payload e erros | Corpo de 10 kb (C1), JSON só em UTF, erros sem stack trace (§18.2) | — |
+
 ---
 
 # 20. Observabilidade e saúde da aplicação
@@ -1407,6 +1423,17 @@ Logs deverão conter informações úteis para diagnóstico, sem expor dados sen
 Não introduzir uma plataforma completa de observabilidade, tracing distribuído ou infraestrutura adicional sem necessidade demonstrada.
 
 O health check do container MongoDB também deverá ser considerado no Docker Compose.
+
+**Decisão (aceita, implementada em 2026-11-30):** `GET /health`, fora de `/api/v1` porque não faz parte do contrato do desafio; é para Docker e operação.
+
+- 200 `{ "status": "ok", "mongo": "up" }` quando `mongoose.connection.readyState === 1` e o MongoDB responde a `db.admin().ping()`.
+- 503 `{ "status": "error", "mongo": "down" }` em qualquer outro caso (desconectado, conectando, ping com erro).
+- Onde: `src/controllers/health.ts`, registrado em `src/app.ts` antes do parser JSON.
+- Docker Compose: o `mongo` tem healthcheck com `mongosh ping` e o `api` passou a ter healthcheck com `curl -fsS http://localhost:8000/health` (a imagem `node:26` traz `curl`).
+- Verificado no stack real: com `docker compose stop mongo`, o endpoint respondeu 503 em cerca de 2 ms e o container ficou `unhealthy`; com `docker compose start mongo`, voltou a 200 sem reiniciar a API. Testes em `tests/integration/health.test.ts` (conectado e desconectado).
+- Não verifica disco, memória nem dependências externas: o único recurso de que a API depende é o MongoDB.
+
+Logs continuam em `console` (startup, órfãos da árvore e erros inesperados). Logger estruturado e métricas seguem como evolução (§34.3).
 
 ---
 
@@ -1753,7 +1780,7 @@ Somente após os requisitos obrigatórios estarem concluídos:
 
 - Avaliar endpoints progressivos.
 - Avaliar paginação.
-- Avaliar health check.
+- Avaliar health check (feito na v1.3: ADR-016).
 - Avaliar logs.
 - Avaliar Redis, se houver evidência.
 
@@ -2163,9 +2190,10 @@ Cada item abaixo foi **considerado e conscientemente adiado** (princípios KISS 
 | Evolução | O que é | Gatilho | Custo / risco |
 |---|---|---|---|
 | **Autenticação e autorização nas escritas** | POST e DELETE só para administradores | Exposição pública da API | Médio. Fora do escopo por regra do §19 |
-| **Rate limiting** | Limite de requisições por cliente | Exposição pública | Baixo no gateway ou com middleware |
+| **Rate limiting** | Limite de requisições por cliente (decisão atual no ADR-015) | Exposição pública | Baixo no gateway ou com middleware |
+| **CORS com allowlist** | Pacote `cors` liberando só as origens conhecidas (decisão atual no ADR-015) | Cliente de navegador em outra origem | Baixo |
 | **Idempotência no POST** | Header `Idempotency-Key` | Clientes que repetem requisições por timeout | Médio: guardar chaves por um tempo |
-| **Logs estruturados e métricas** | Logger JSON (ex.: pino), métricas de latência e erro, `GET /health` com status do banco | Ambiente de produção com monitoramento | Baixo a médio. Tracing distribuído só com mais de um serviço |
+| **Logs estruturados e métricas** | Logger JSON (ex.: pino), métricas de latência e erro. O `GET /health` com status do banco já existe (ADR-016) | Ambiente de produção com monitoramento | Baixo a médio. Tracing distribuído só com mais de um serviço |
 | **Imagem de produção** | Dockerfile multi-stage com `tsc` e só dependências de runtime | Deploy real | Baixo. Hoje a imagem é de desenvolvimento (§6.4) |
 | **CI** | Pipeline rodando typecheck, testes e `npm audit` a cada push | Mais de uma pessoa no código | Baixo |
 | **Documentação OpenAPI** | Contrato da API em arquivo versionado | Consumidores externos | Baixo |
