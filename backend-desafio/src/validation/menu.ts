@@ -31,7 +31,11 @@ export default {
   },
   id: (req: Request<{ id: string }>, _res: Response, next: NextFunction) => {
     if (!OBJECT_ID.test(req.params.id)) {
-      throw new AppError(400, 'INVALID_REQUEST', 'id must be a 24-character hexadecimal id')
+      throw new AppError(
+        400,
+        'INVALID_REQUEST',
+        'id must be a 24-character hexadecimal id',
+      )
     }
     next()
   },

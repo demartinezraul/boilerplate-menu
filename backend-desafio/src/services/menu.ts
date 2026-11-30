@@ -6,7 +6,10 @@ export type MenuNode = { id: string; name: string; submenus?: MenuNode[] }
 
 type MenuRecord = { _id: Types.ObjectId; name: string; relatedId?: Types.ObjectId | null }
 
-export async function createMenu(name: string, relatedId?: string | null): Promise<string> {
+export async function createMenu(
+  name: string,
+  relatedId?: string | null,
+): Promise<string> {
   if (relatedId) {
     const { matchedCount } = await Menu.updateOne(
       { _id: relatedId },
@@ -39,7 +42,11 @@ export async function deleteMenu(id: string): Promise<void> {
   }
 
   if (await Menu.exists({ _id: id })) {
-    throw new AppError(409, 'MENU_HAS_CHILDREN', 'Cannot delete a menu item that has children.')
+    throw new AppError(
+      409,
+      'MENU_HAS_CHILDREN',
+      'Cannot delete a menu item that has children.',
+    )
   }
   throw new AppError(404, 'MENU_NOT_FOUND', 'Menu item not found.')
 }

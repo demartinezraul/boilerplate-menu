@@ -36,5 +36,7 @@ function toAppError(error: unknown): AppError {
 }
 
 function isBodyParserError(error: unknown, type: string): boolean {
-  return typeof error === 'object' && error !== null && 'type' in error && error.type === type
+  return (
+    typeof error === 'object' && error !== null && 'type' in error && error.type === type
+  )
 }
