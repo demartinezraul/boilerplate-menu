@@ -20,6 +20,7 @@
 | Versão | Data | Mudança |
 |---|---|---|
 | 1.1 | — | Proposta inicial. |
+| 1.2.1 | 2026-11-30 | Limite de profundidade remedido no Node 26 (§14.4, achado 6, §31.1, §34.1). |
 | 1.2 | 2026-11-29 | Discovery da Fase 0 e `/interrogate` concluídos. Decisões aceitas: ADR-005 (ObjectId), ADR-006 (unicidade global), ADR-009 (exclusão restrita com `childrenCount`), contrato `name`, persistência em `relatedId`, atualização de versões (ADR-019), testes (§21.0). Achados registrados na seção 31. Documento de preparação para entrevista definido como artefato local, não versionado (seção 27.1). Decisões complementares (seção 33), roadmap de evolução com gatilhos (seção 34) e remoção do módulo `user` do boilerplate. |
 
 ---
@@ -1079,7 +1080,9 @@ A serialização e os limites reais do runtime também deverão ser considerados
 
 **Limite medido na Fase 0 (achado 6):** a montagem iterativa não remove o limite de profundidade, porque `JSON.stringify` (usado por `res.json`) é recursivo. No Node 22.22, o maior encadeamento serializável ficou entre **2.051 e 2.082 níveis**; acima disso, `RangeError: Maximum call stack size exceeded` e HTTP 500.
 
-Decisão: documentar como limitação conhecida. "Aninhamento infinito" é atendido no modelo (nenhuma profundidade fixa), mas a resposta do GET completo tem limite prático de cerca de 2.000 níveis, muito acima de qualquer menu real. O teste de profundidade usa 1.000 níveis. Medir novamente no Node 26 durante a Fase 6. Serialização própria iterativa só seria considerada com necessidade concreta.
+**Remedição no Node 26 (implementação, 2026-11-30):** dentro do container `node:26` (v26.13.1), `JSON.stringify` serializou encadeamentos de 3.000, 10.000, 100.000 e 1.000.000 de níveis sem erro, e um GET ponta a ponta com 50.000 níveis no banco `menu_test` devolveu 200. O limite de cerca de 2.000 níveis era do Node 22 e **não se aplica ao runtime adotado**.
+
+Decisão: "aninhamento infinito" é atendido no modelo (nenhuma profundidade fixa) e, no Node 26, a serialização não impõe limite prático na faixa medida (até 1.000.000 de níveis). O limite real passa a ser memória e tamanho da resposta. O teste unitário de profundidade usa 1.000 níveis. A medição vale para este runtime: uma troca de versão do Node exige medir de novo.
 
 ## 14.5 Formato de saída
 
@@ -2049,7 +2052,7 @@ Dois revisores adversariais independentes tentaram derrubar as premissas da vers
 | 3 | Handler async do Express 4 derruba o processo em E11000 ou timeout de banco | `1st 201 … PROCESS EXIT code 1 … E11000` | ADR-019 (Express 5) + §18.2 |
 | 4 | O exemplo de montagem da v1.1 perde todos os filhos com ObjectId (chave do `Map` por identidade) | `total docs: 4 reachable in tree: 1` | §14.2 reescrito |
 | 5 | `menus-tree.json` tem `nome` e `submenus` como objeto; `menus-documents.json` não entra com ObjectId | `/1/3/6/7 submenus is object`; `Cast to ObjectId failed for value "2"` | §21.0: contrato a partir do PDF |
-| 6 | `JSON.stringify` é recursivo: o limite de profundidade está na serialização | Limite entre 2.051 e 2.082 níveis; GET com 3.000 níveis dá 500 | §14.4: limitação documentada |
+| 6 | `JSON.stringify` é recursivo: o limite de profundidade está na serialização | Node 22: limite entre 2.051 e 2.082 níveis; GET com 3.000 níveis dá 500 | §14.4: remedido no Node 26, sem limite até 1.000.000 de níveis; achado não se aplica ao runtime adotado |
 | 7 | Yup 0.32 converte tipos; `ObjectId.isValid` aceita `1` e strings de 12 caracteres | `PASS {"name":123}`, `PASS {"name":"   "}`, `isValid(1) = true` | ADR-005/006: regex + Yup strict |
 | 8 | Vitest 5 exige Node ≥ 22.12 e conflita com `@types/node` 17; Node 20 está em EOL | `engines: ^22.12.0 \|\| ^24 \|\| >=26`; `ERESOLVE` | ADR-019 |
 | 9 | Um único `menu_test` com limpeza entre testes quebra com arquivos em paralelo | `3 failed \| 1 passed`; sequencial: `4 passed` | §21.0: `fileParallelism: false` |
@@ -2067,7 +2070,7 @@ Não testado na Fase 0 (fica para a Fase 1): hot reload em bind mount no WSL, he
 ## 31.1 Limitações conhecidas aceitas
 
 - `relatedId` numérico é rejeitado (ADR-005), apesar do "Number" do PDF.
-- Profundidade máxima prática da resposta do GET em torno de 2.000 níveis (§14.4).
+- Profundidade da resposta do GET limitada por memória e tamanho da resposta, não pela serialização (medido no Node 26 até 1.000.000 de níveis; §14.4). Trocar a versão do Node exige medir de novo.
 - Queda do processo entre o incremento do contador e a criação do filho, ou entre a exclusão do filho e o decremento no pai, deixa `childrenCount` maior que o real: o pai não pode ser excluído, mas nenhum filho fica órfão (ADR-008/009).
 - O GET completo carrega toda a coleção em memória; o caminho de escala é a ADR-011 e a seção 33.
 
@@ -2140,7 +2143,7 @@ Cada item abaixo foi **considerado e conscientemente adiado** (princípios KISS 
 | **Redis (cache-aside)** | Guarda a árvore serializada; invalida a cada escrita | Testes de carga (§22) mostrarem que o MongoDB é o gargalo **depois** do cache HTTP, com várias instâncias da API | Médio: serviço novo, invalidação, stampede, fallback se o Redis cair (§16.3). Por isso vem depois do cache HTTP |
 | **Árvore pré-montada (snapshot)** | A cada escrita, gerar e guardar a árvore pronta; o GET só lê | Leitura muito maior que escrita e árvore cara de montar | Médio: consistência eventual e regeneração a cada escrita |
 | **Réplicas de leitura do MongoDB** | GET lê de secundários | Volume de leitura que um nó não sustenta | Médio: replica set, leitura possivelmente desatualizada |
-| **Serialização iterativa** | Remove o limite de ~2.000 níveis do `JSON.stringify` | Requisito real de profundidade acima disso | Médio: código próprio de serialização (ou streaming) |
+| **Serialização em streaming** | Envia a árvore em partes, sem montar a resposta inteira em memória | Respostas grandes demais para a memória da API (no Node 26 a profundidade já não é o limite; §14.4) | Médio: código próprio de serialização |
 
 ## 34.2 Modelo e regras de negócio
 
