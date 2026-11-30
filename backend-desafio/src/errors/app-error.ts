@@ -1,6 +1,7 @@
 export type ErrorCode =
   | 'INVALID_REQUEST'
   | 'PAYLOAD_TOO_LARGE'
+  | 'UNSUPPORTED_MEDIA_TYPE'
   | 'NOT_FOUND'
   | 'PARENT_NOT_FOUND'
   | 'MENU_NOT_FOUND'

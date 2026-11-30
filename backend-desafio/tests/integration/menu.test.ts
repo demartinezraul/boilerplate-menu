@@ -146,6 +146,20 @@ describe('POST /api/v1/menu', () => {
   it('returns 413 for a body larger than 10kb', async () => {
     expectError(await postMenu({ name: 'a'.repeat(20_000) }), 413, 'PAYLOAD_TOO_LARGE')
   })
+
+  it.each([
+    ['an unsupported charset', 'Content-Type', 'application/json; charset=latin1'],
+    ['an unsupported content encoding', 'Content-Encoding', 'compress'],
+  ])('returns 415 for %s', async (_, header, value) => {
+    const response = await request(app)
+      .post('/api/v1/menu')
+      .set('Content-Type', 'application/json')
+      .set(header, value)
+      .send('{"name":"Televisores"}')
+
+    expectError(response, 415, 'UNSUPPORTED_MEDIA_TYPE')
+    expect(await getMenuTree()).toStrictEqual([])
+  })
 })
 
 describe('GET /api/v1/menu', () => {

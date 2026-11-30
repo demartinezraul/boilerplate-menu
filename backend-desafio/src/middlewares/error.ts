@@ -23,6 +23,16 @@ function toAppError(error: unknown): AppError {
   if (isBodyParserError(error, 'entity.too.large')) {
     return new AppError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.')
   }
+  if (
+    isBodyParserError(error, 'charset.unsupported') ||
+    isBodyParserError(error, 'encoding.unsupported')
+  ) {
+    return new AppError(
+      415,
+      'UNSUPPORTED_MEDIA_TYPE',
+      'Unsupported request body charset or content encoding.',
+    )
+  }
   if (error instanceof mongo.MongoServerError && error.code === 11000) {
     return new AppError(
       409,
