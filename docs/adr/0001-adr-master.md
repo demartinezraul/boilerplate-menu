@@ -321,7 +321,7 @@ Não modificar o código funcional durante essa primeira etapa de inspeção.
 **Arquivos de referência:**
 
 - `menus-documents.json` usa `_id` e `relatedId` como strings numéricas (`"1"`, `"2"`…), fora de ordem.
-- `menus-tree.json` usa `nome` em vez de `name` e, no item "Immortalized", `submenus` é um objeto, não um array. Não pode ser usado como saída esperada de teste.
+- `menus-tree.json` diverge do PDF em dois pontos: usa `nome` em vez de `name` e, no item "Immortalized", `submenus` é um objeto, não um array. Por isso o teste de contrato usa o exemplo do PDF como referência.
 - As coleções Postman/Insomnia só cobrem `/user`, em `http://localhost:8000`.
 
 ---
@@ -723,7 +723,7 @@ Desvantagens:
 
 Resultado do procedimento 9.1:
 
-- O PDF conflita consigo mesmo: declara `relatedId` Number, mas o exemplo passa `"1"`, a resposta é String e a árvore usa strings.
+- O PDF admite duas leituras: declara `relatedId` Number, mas o exemplo passa `"1"`, a resposta é String e a árvore usa strings.
 - `menus-documents.json` usa `_id` e `relatedId` como strings numéricas.
 - O boilerplate já usa ObjectId como padrão de identificador (model e validação de `user`).
 - Não existem testes automatizados fornecidos pela Paketa.
@@ -1054,7 +1054,7 @@ Alternativas de montagem descartadas:
 |---|---|
 | Uma consulta por item ou nível, recursiva | N+1: o número de consultas cresce com o número de itens |
 | Uma consulta, mas `filter` na lista inteira para achar os filhos de cada nó | O(n²): com 100 mil itens, são 10 bilhões de comparações |
-| `$graphLookup` no MongoDB | Pipeline longo e difícil de explicar; cada raiz carrega todos os descendentes num único documento, sujeito ao limite de 16 MB; a montagem do aninhamento continua sendo necessária |
+| `$graphLookup` no MongoDB | Opção nativa, que resolve a hierarquia no banco. O pipeline de aninhamento fica mais complexo e cada raiz carrega todos os descendentes num único documento, sujeito ao limite de 16 MB; a montagem do aninhamento continua sendo necessária |
 | **Uma consulta + `Map` (escolhida)** | O(n) em tempo e memória, código curto e fácil de testar |
 
 ## 14.3 Complexidade esperada
@@ -1495,7 +1495,7 @@ backend-desafio/
 1. Criar os 12 itens do exemplo do PDF pela própria API (POST), na ordem pai antes de filho, guardando os ids retornados.
 2. Fazer o GET e comparar a árvore com a esperada, substituindo os ids `"1"` a `"12"` pelos ids reais. A comparação cobre chaves (`id`, `name`, `submenus`), tipos (`id` string), ordem dos irmãos e ausência de `submenus` nas folhas.
 
-`menus-tree.json` não é usado como saída esperada: além de `nome`, tem `submenus` como objeto no item "Immortalized" (achado 5). O arquivo da Paketa não é editado; o defeito fica registrado nesta ADR. `menus-documents.json` também não é inserido diretamente, porque seus `_id` são strings numéricas incompatíveis com ObjectId (ADR-005).
+`menus-tree.json` não é usado como saída esperada: além de `nome`, tem `submenus` como objeto no item "Immortalized" (achado 5). O arquivo da Paketa não é editado; a divergência fica registrada nesta ADR. `menus-documents.json` também não é inserido diretamente, porque seus `_id` são strings numéricas incompatíveis com ObjectId (ADR-005).
 
 ### Validação
 
